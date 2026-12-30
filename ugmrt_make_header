@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+
+#################### ALESSANDRO RIDOLFI ########################
+#                        Version 1.0                           #
+#       Cagliari, October 2017 to Rome, December 2026          #
+################################################################
+
+
+import sys, os, os.path, glob, copy
+import random, time, gc
+import numpy as np
+import subprocess
+import pytz
+from datetime import datetime
+import astropy.time 
+
+def read_hdr_file(infile_name):
+        infile = open(infile_name, "r")
+        
+        for line in infile:
+                if "IST Time:" in line:
+                        string_IST_time, string_IST_time_decimal = line.split("IST Time: ")[-1].strip().split(".")
+                elif "Date: " in line:
+                        string_IST_date = line.split("Date: ")[-1].strip()
+
+        return string_IST_time, string_IST_time_decimal, string_IST_date
+        
+        
+def create_gmrt_hdr_file(outfile_name, proposal_id, array_mode, string_date_cal, nchan, chan_bw_MHz, freq_chan1_MHz, t_samp_us, string_date_MJD, string_time_UTC, source_name, coords, bitshift):
+        outfile = open(outfile_name, "w")
+        outfile.write("#DATA FILE HEADER #\n")
+        outfile.write("Site            : GMRT\n")
+        outfile.write("Observer        : Gupta\n")
+        outfile.write("Proposal        : %s\n" % proposal_id)
+        outfile.write("Array Mode      : %s\n" % array_mode)
+        outfile.write("Observing Mode  : Timing \n")
+        outfile.write("Date            : %s\n" % string_date_cal)
+        outfile.write("Num Antennas    : 13\n")
+        outfile.write("Antenna List    : C00 C01 C03 C04 C05 C06 C08 C09 C10 C11 C12 C13 C14\n")
+        outfile.write("Num Channels    : %s\n" % nchan)
+        outfile.write("Channel width   : %s\n" % chan_bw_MHz)
+        outfile.write("Frequency Ch.1  : %s\n" % freq_chan1_MHz)
+        outfile.write("Sampling Time   : %s\n" % t_samp_us)
+        outfile.write("Num bits/sample : 16\n")
+        outfile.write("Data Format     : integer binary, little endian\n")
+        outfile.write("Polarizations   : Total I\n")
+        outfile.write("MJD             : %s\n" % string_date_MJD)
+        outfile.write("UTC             : %s\n" % string_time_UTC)
+        outfile.write("Source          : %s\n" % source_name)
+        outfile.write("Coordinates     : %s\n" % coords)
+        outfile.write("Coordinate Sys  : J2000\n")
+        outfile.write("Drift Rate      : 0.0, 0.0\n")
+        outfile.write("Obs. Length     : Unspecified\n")
+        outfile.write("Bad Channels    : Unspecified\n")
+        outfile.write("Bit shift value : %s\n" % bitshift)
+        outfile.close()
+
+
+flag_bitshift_specified = 0 
+proposal_id = "Unspecified"
+array_mode = "Unspecified"
+coords = "Unspecified"
+bitshift = 4
+
+string_version = "1.0 (30Dec2026)"
+
+if (len(sys.argv) == 1 or ("-h" in sys.argv) or ("-help" in sys.argv) or ("--help" in sys.argv)):
+        print("USAGE: %s -hdr <files*.hdr> -o oufilebasename -sourcename NGC1851 -nchan 2048 -chanbw -0.09765625 -fch1 300.1 -tsamp 81.92 -array_mode {PA,CDP} [-bitshift 4]" % (os.path.basename(sys.argv[0])))
+        exit()
+elif (("-version" in sys.argv) or ("--version" in sys.argv)):
+        print("Version: %s" % (string_version))
+        exit()
+else:
+        for j in range( 1, len(sys.argv)):
+                if (sys.argv[j] == "-hdr"):
+                        string_files = sys.argv[j+1]
+                        if ("*" in string_files) or ("?" in string_files):
+                                print(string_files.strip("\""))
+                                list_files = sorted(glob.glob(string_files.strip("\"")), key=lambda s: s.lower())
+                        else:
+                                list_files = string_files.replace(" ","").split(",")
+                                N_files = len(list_files)
+                elif (sys.argv[j] == "-sourcename"):
+                        source_name = sys.argv[j+1]
+                elif (sys.argv[j] == "-array_mode"):
+                        array_mode = sys.argv[j+1]
+                elif (sys.argv[j] == "-nchan"):
+                        nchan = int(sys.argv[j+1])
+                elif (sys.argv[j] == "-chanbw"):
+                        chan_bw_MHz = np.float64(sys.argv[j+1])
+                elif (sys.argv[j] == "-fch1"):
+                        freq_chan1_MHz = np.float64(sys.argv[j+1])
+                elif (sys.argv[j] == "-tsamp"):
+                        t_samp_us = np.float64(sys.argv[j+1])
+                elif (sys.argv[j] == "-bitshift"):
+                        bitshift = int(sys.argv[j+1])      
+                        flag_bitshift_specified = 1
+                elif (sys.argv[j] == "-o"):
+                        outfile_name = sys.argv[j+1]
+
+
+tz = pytz.timezone("Asia/Calcutta")
+for i in range(len(list_files)):
+        hdrfile_name = list_files[i]
+        
+        string_IST_time, string_IST_time_decimal, string_IST_date = read_hdr_file(hdrfile_name)
+        
+        DD,MM,YY = [int(x) for x in string_IST_date.split(":")]
+        hh,mm,ss = [int(x) for x in string_IST_time.split(":")]
+
+        obs_datetime_IST_aware = datetime(YY,MM,DD,hh,mm,ss)
+        obs_datetime_IST_aware = tz.localize(obs_datetime_IST_aware)
+        obs_datetime_UTC_aware = obs_datetime_IST_aware.astimezone(pytz.utc)
+
+        str_obs_datetime_IST             = obs_datetime_IST_aware.strftime('%Y-%m-%d %H:%M:%S')
+        str_obs_datetime_UTC             = obs_datetime_UTC_aware.strftime('%Y-%m-%d %H:%M:%S')
+        str_obs_datetime_UTC_for_astropy = obs_datetime_UTC_aware.strftime('%Y-%m-%d %H:%M:%S') + "." + string_IST_time_decimal
+        time_obs_astropy = astropy.time.Time(str_obs_datetime_UTC_for_astropy, format='iso')
+        string_obs_MJD = "%.11f" % (time_obs_astropy.mjd)
+        #print "Datetime = '%s'  ---> MJD = %s" % (str_obs_datetime_UTC_for_astropy, string_obs_MJD)
+
+                
+        print("     IST: %s.%s" % (str_obs_datetime_IST,string_IST_time_decimal))
+        print("---> UTC: %s.%s" % (str_obs_datetime_UTC,string_IST_time_decimal))
+        print("---> MJD: %s" % (string_obs_MJD))
+
+        
+        str_obs_time_UTC = "%s.%s" % (obs_datetime_UTC_aware.strftime('%H:%M:%S'), string_IST_time_decimal)
+        str_obs_date_UTC = obs_datetime_UTC_aware.strftime('%d/%m/%Y')
+        
+        print()
+        
+        create_gmrt_hdr_file(outfile_name, proposal_id, array_mode, str_obs_date_UTC, nchan, chan_bw_MHz, freq_chan1_MHz, t_samp_us, string_obs_MJD, str_obs_time_UTC, source_name, coords, bitshift)
+        
+        print("Header file %s successfully created!" % (outfile_name))
+        print()
+        if flag_bitshift_specified == 0:
+                print("WARNING: bitshift was not specified! Default value '4' was used.")
+
+        print()
+        print()
+        os.system("cat %s" % (outfile_name))
+
+                
+                
